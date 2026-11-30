@@ -914,6 +914,12 @@ pub struct CarbideConfig {
     #[serde(default)]
     pub dpf: DpfConfig,
 
+    /// Delegated network provider, which realizes `delegated` VPCs on the
+    /// switch fabric. Off by default; while it is off, `delegated` VPCs are
+    /// refused.
+    #[serde(default)]
+    pub network_provider: NetworkProviderConfig,
+
     /// The URL to use for overriding the PXE boot url on X86 machines.
     #[serde(default)]
     pub x86_pxe_boot_url_override: Option<String>,
@@ -2115,6 +2121,16 @@ fn default_dpf_bootstrap_ca_key() -> String {
 /// Supplies Serde's legacy PF_TOTAL_SF default when the operator omits the reserve.
 fn default_dpf_pf_total_sf_reserved() -> u32 {
     carbide_dpf::DEFAULT_PF_TOTAL_SF_RESERVED
+}
+
+/// Site settings for the delegated network provider. See
+/// `designs/networking/delegated-network-provider.md`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NetworkProviderConfig {
+    /// Accept VPCs of the `delegated` virtualization type.
+    #[serde(default)]
+    pub enabled: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

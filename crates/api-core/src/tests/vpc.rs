@@ -3689,6 +3689,93 @@ async fn vpc_without_fnn_rejects_routing_profile_fields(
     Ok(())
 }
 
+#[crate::sqlx_test]
+async fn delegated_vpcs_are_refused_without_a_network_provider(
+    pool: sqlx::PgPool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let env =
+        create_test_env_with_overrides(pool, TestEnvOverrides::default().with_fnn_config(None))
+            .await;
+    let tenant_organization_id = "delegated-off-tenant";
+    create_fixture_tenant(&env, tenant_organization_id).await?;
+
+    let error = env
+        .api
+        .create_vpc(
+            VpcCreationRequest::builder(tenant_organization_id)
+                .network_virtualization_type(rpc::forge::VpcVirtualizationType::Delegated as i32)
+                .tonic_request(),
+        )
+        .await
+        .expect_err("a delegated VPC needs a network provider");
+    assert_eq!(error.code(), tonic::Code::FailedPrecondition);
+
+    let flat = env
+        .api
+        .create_vpc(
+            VpcCreationRequest::builder(tenant_organization_id)
+                .network_virtualization_type(rpc::forge::VpcVirtualizationType::Flat as i32)
+                .tonic_request(),
+        )
+        .await?
+        .into_inner();
+    let error = env
+        .api
+        .update_vpc_virtualization(tonic::Request::new(
+            rpc::forge::VpcUpdateVirtualizationRequest {
+                id: flat.id,
+                network_virtualization_type: Some(
+                    rpc::forge::VpcVirtualizationType::Delegated as i32,
+                ),
+                if_version_match: None,
+            },
+        ))
+        .await
+        .expect_err("a VPC can't become delegated without a network provider");
+    assert_eq!(error.code(), tonic::Code::FailedPrecondition);
+    Ok(())
+}
+
+#[crate::sqlx_test]
+async fn delegated_vpc_is_created_with_a_network_provider(
+    pool: sqlx::PgPool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut config = crate::test_support::default_config::get();
+    config.network_provider.enabled = true;
+    let env = create_test_env_with_overrides(
+        pool,
+        TestEnvOverrides::with_config(config).with_fnn_config(None),
+    )
+    .await;
+    let tenant_organization_id = "delegated-on-tenant";
+    create_fixture_tenant(&env, tenant_organization_id).await?;
+
+    let created = env
+        .api
+        .create_vpc(
+            VpcCreationRequest::builder(tenant_organization_id)
+                .network_virtualization_type(rpc::forge::VpcVirtualizationType::Delegated as i32)
+                .tonic_request(),
+        )
+        .await?
+        .into_inner();
+    let found = env
+        .api
+        .find_vpcs_by_ids(tonic::Request::new(rpc::forge::VpcsByIdsRequest {
+            vpc_ids: vec![created.id.expect("created VPC has an id")],
+        }))
+        .await?
+        .into_inner()
+        .vpcs
+        .pop()
+        .expect("persisted VPC");
+    assert_eq!(
+        forge_vpc_config(&found).network_virtualization_type,
+        Some(rpc::forge::VpcVirtualizationType::Delegated as i32)
+    );
+    Ok(())
+}
+
 /// SLAAC is immutable VPC creation policy and is supported only by FNN.
 #[crate::sqlx_test]
 async fn test_slaac_vpc_creation_contract(

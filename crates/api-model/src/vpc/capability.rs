@@ -109,6 +109,13 @@ pub enum DataPlaneKind {
     /// exposes optional metadata (e.g. the VNI) for SDN integrations
     /// to consume. Example: Flat.
     OperatorManaged,
+
+    /// Realized on the operator's fabric by an external network
+    /// provider that NICo drives: NICo owns the VRF and port-placement
+    /// intent and keeps the provider converged to it, the provider
+    /// programs the switches. Host-facing layout is the same as
+    /// `OperatorManaged`. Example: Delegated.
+    ProviderManaged,
 }
 
 impl DataPlaneKind {
@@ -116,7 +123,7 @@ impl DataPlaneKind {
     pub const fn fabric_interface_type(self) -> FabricInterfaceType {
         match self {
             Self::DpuOverlayL2 | Self::DpuOverlayL3 => FabricInterfaceType::Dpu,
-            Self::OperatorManaged => FabricInterfaceType::Nic,
+            Self::OperatorManaged | Self::ProviderManaged => FabricInterfaceType::Nic,
         }
     }
 
@@ -161,7 +168,10 @@ impl DataPlaneKind {
     /// SDN may use it for switch-side VTEPs/ACLs/etc.). L2-overlay
     /// has a VNI but doesn't surface it to peers.
     pub const fn vni_advertised_to_peers(self) -> bool {
-        matches!(self, Self::DpuOverlayL3 | Self::OperatorManaged)
+        matches!(
+            self,
+            Self::DpuOverlayL3 | Self::OperatorManaged | Self::ProviderManaged
+        )
     }
 }
 
@@ -226,6 +236,7 @@ pub const ALL_VPC_VIRTUALIZATION_TYPES: &[VpcVirtualizationType] = &[
     VpcVirtualizationType::EthernetVirtualizerWithNvue,
     VpcVirtualizationType::Fnn,
     VpcVirtualizationType::Flat,
+    VpcVirtualizationType::Delegated,
 ];
 
 const ETV_CAPABILITIES: VpcCapabilities = VpcCapabilities {
@@ -270,6 +281,19 @@ const FLAT_CAPABILITIES: VpcCapabilities = VpcCapabilities {
         VpcVirtualizationType::Fnn,
         VpcVirtualizationType::Flat,
     ],
+};
+
+// Like Flat, plus Tenant segments, which the network provider renders on
+// the fabric. IPv4 only: the provider contract carries one gateway per VRF.
+// Peering is limited to other Delegated VPCs because NICo can only program
+// route exchange on the provider side.
+const DELEGATED_CAPABILITIES: VpcCapabilities = VpcCapabilities {
+    data_plane: DataPlaneKind::ProviderManaged,
+    allowed_segment_types: &[NetworkSegmentType::HostInband, NetworkSegmentType::Tenant],
+    supports_ipv4_prefix: true,
+    supports_ipv6_prefix: false,
+    supports_slaac: false,
+    peers_with: &[VpcVirtualizationType::Delegated],
 };
 
 /// Why a VPC capability check failed. Each variant carries the parties
@@ -431,6 +455,7 @@ impl VpcVirtualizationTypeCapabilities for VpcVirtualizationType {
             Self::EthernetVirtualizer | Self::EthernetVirtualizerWithNvue => &ETV_CAPABILITIES,
             Self::Fnn => &FNN_CAPABILITIES,
             Self::Flat => &FLAT_CAPABILITIES,
+            Self::Delegated => &DELEGATED_CAPABILITIES,
         }
     }
 
@@ -592,6 +617,10 @@ mod tests {
             VpcVirtualizationType::Flat.capabilities().data_plane,
             DataPlaneKind::OperatorManaged,
         );
+        assert_eq!(
+            VpcVirtualizationType::Delegated.capabilities().data_plane,
+            DataPlaneKind::ProviderManaged,
+        );
     }
 
     #[test]
@@ -617,6 +646,14 @@ mod tests {
         assert!(DataPlaneKind::DpuOverlayL3.vni_advertised_to_peers());
         assert!(DataPlaneKind::OperatorManaged.vni_advertised_to_peers());
         assert!(!DataPlaneKind::DpuOverlayL2.vni_advertised_to_peers());
+        assert_eq!(
+            DataPlaneKind::ProviderManaged.fabric_interface_type(),
+            FabricInterfaceType::Nic
+        );
+        assert!(!DataPlaneKind::ProviderManaged.supports_routing_profiles());
+        assert!(!DataPlaneKind::ProviderManaged.allocates_svi_ip());
+        assert!(!DataPlaneKind::ProviderManaged.imports_peer_vnis_into_overlay());
+        assert!(DataPlaneKind::ProviderManaged.vni_advertised_to_peers());
     }
 
     #[test]
@@ -645,7 +682,7 @@ mod tests {
     }
 
     #[test]
-    fn host_inband_segments_only_supported_on_flat() {
+    fn host_inband_segments_unsupported_on_dpu_types() {
         for vt in [
             VpcVirtualizationType::EthernetVirtualizer,
             VpcVirtualizationType::EthernetVirtualizerWithNvue,
@@ -731,9 +768,36 @@ mod tests {
     }
 
     #[test]
-    fn flat_peers_with_everything() {
+    fn flat_peers_with_everything_but_delegated() {
         for vt in ALL_VPC_VIRTUALIZATION_TYPES {
-            assert!(VpcVirtualizationType::Flat.can_peer_with(*vt));
+            let expected = *vt != VpcVirtualizationType::Delegated;
+            assert_eq!(
+                VpcVirtualizationType::Flat.can_peer_with(*vt),
+                expected,
+                "{vt}"
+            );
+        }
+    }
+
+    #[test]
+    fn delegated_is_flat_driven_by_a_provider() {
+        let delegated = VpcVirtualizationType::Delegated;
+        assert_eq!(delegated.fabric_interface_type(), FabricInterfaceType::Nic);
+        assert!(delegated.supports_segment_type(NetworkSegmentType::HostInband));
+        assert!(delegated.supports_segment_type(NetworkSegmentType::Tenant));
+        assert!(!delegated.supports_segment_type(NetworkSegmentType::Admin));
+        assert!(!delegated.supports_segment_type(NetworkSegmentType::Underlay));
+        assert!(!delegated.supports_ipv6_prefix());
+        assert!(!delegated.supports_routing_profiles());
+        assert!(!delegated.supports_slaac());
+        assert!(!delegated.allocates_svi_ip());
+        assert!(delegated.vni_advertised_to_peers());
+        for vt in ALL_VPC_VIRTUALIZATION_TYPES {
+            assert_eq!(
+                delegated.can_peer_with(*vt),
+                *vt == VpcVirtualizationType::Delegated,
+                "{vt}"
+            );
         }
     }
 

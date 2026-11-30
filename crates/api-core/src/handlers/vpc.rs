@@ -47,7 +47,7 @@ use tonic::{Request, Response, Status};
 use super::{tenant_prefix_overlap, vni};
 use crate::CarbideError;
 use crate::api::{Api, log_request_data};
-use crate::cfg::file::FnnConfig;
+use crate::cfg::file::{CarbideConfig, FnnConfig};
 
 /// Leave time for the Site proxy's forty-second activity deadline to return the result.
 const CANCEL_CREATION_TIMEOUT: Duration = Duration::from_secs(35);
@@ -475,6 +475,7 @@ async fn prepare_create(
         None => DEFAULT_NETWORK_VIRTUALIZATION_TYPE,
         Some(v) => vpc_virtualization_type_try_from_rpc(v).map_err(CarbideError::from)?,
     };
+    ensure_virtualization_type_enabled(&api.runtime_config, requested_virtualization_type)?;
 
     // FNN routing policy requires tenant context for inheritance and authorization.
     if requested_virtualization_type == VpcVirtualizationType::Fnn && tenant.is_none() {
@@ -1566,6 +1567,21 @@ async fn ensure_vni_cleanup_finished(
     Ok(())
 }
 
+/// `delegated` VPCs are refused, at creation and on a virtualization change,
+/// until a network provider is enabled to realize them.
+fn ensure_virtualization_type_enabled(
+    config: &CarbideConfig,
+    virtualization_type: VpcVirtualizationType,
+) -> Result<(), CarbideError> {
+    if virtualization_type == VpcVirtualizationType::Delegated && !config.network_provider.enabled {
+        return Err(CarbideError::FailedPrecondition(
+            "delegated VPCs need a network provider: set `[network_provider] enabled = true`"
+                .to_string(),
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) async fn update_virtualization(
     api: &Api,
     request: Request<rpc::VpcUpdateVirtualizationRequest>,
@@ -1575,6 +1591,7 @@ pub(crate) async fn update_virtualization(
     let mut txn = api.txn_begin().await?;
 
     let mut updater = UpdateVpcVirtualization::try_from(request.into_inner())?;
+    ensure_virtualization_type_enabled(&api.runtime_config, updater.network_virtualization_type)?;
     let observed_vpc = db::vpc::find_by(
         &mut txn,
         ObjectColumnFilter::One(vpc::IdColumn, &updater.id),

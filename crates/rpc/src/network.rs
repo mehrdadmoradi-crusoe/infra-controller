@@ -50,6 +50,7 @@ impl From<rpc::VpcVirtualizationType> for VpcVirtualizationType {
             rpc::VpcVirtualizationType::EthernetVirtualizerWithNvue => Self::EthernetVirtualizer,
             rpc::VpcVirtualizationType::Fnn => Self::Fnn,
             rpc::VpcVirtualizationType::Flat => Self::Flat,
+            rpc::VpcVirtualizationType::Delegated => Self::Delegated,
             // Following are deprecated.
             rpc::VpcVirtualizationType::FnnClassic => Self::Fnn,
             rpc::VpcVirtualizationType::FnnL3 => Self::Fnn,
@@ -66,6 +67,7 @@ impl From<VpcVirtualizationType> for rpc::VpcVirtualizationType {
             }
             VpcVirtualizationType::Fnn => rpc::VpcVirtualizationType::Fnn,
             VpcVirtualizationType::Flat => rpc::VpcVirtualizationType::Flat,
+            VpcVirtualizationType::Delegated => rpc::VpcVirtualizationType::Delegated,
         }
     }
 }
@@ -85,6 +87,7 @@ pub fn vpc_virtualization_type_try_from_rpc(
         }
         x if x == rpc::VpcVirtualizationType::Fnn as i32 => VpcVirtualizationType::Fnn,
         x if x == rpc::VpcVirtualizationType::Flat as i32 => VpcVirtualizationType::Flat,
+        x if x == rpc::VpcVirtualizationType::Delegated as i32 => VpcVirtualizationType::Delegated,
         _ => {
             return Err(RpcDataConversionError::InvalidVpcVirtualizationType(value));
         }
@@ -113,6 +116,10 @@ mod test {
             "flat round-trips to flat" {
                 rpc::VpcVirtualizationType::Flat => VpcVirtualizationType::Flat,
             }
+
+            "delegated round-trips to delegated" {
+                rpc::VpcVirtualizationType::Delegated => VpcVirtualizationType::Delegated,
+            }
         );
     }
 
@@ -127,6 +134,10 @@ mod test {
 
             "flat round-trips to proto flat" {
                 VpcVirtualizationType::Flat => rpc::VpcVirtualizationType::Flat,
+            }
+
+            "delegated round-trips to proto delegated" {
+                VpcVirtualizationType::Delegated => rpc::VpcVirtualizationType::Delegated,
             }
         );
     }
@@ -151,6 +162,11 @@ mod test {
                     scenario: "flat round-trips from i32",
                     input: rpc::VpcVirtualizationType::Flat as i32,
                     expect: Yields(VpcVirtualizationType::Flat),
+                },
+                Case {
+                    scenario: "delegated round-trips from i32",
+                    input: rpc::VpcVirtualizationType::Delegated as i32,
+                    expect: Yields(VpcVirtualizationType::Delegated),
                 },
             ],
             |value| vpc_virtualization_type_try_from_rpc(value).map_err(drop),

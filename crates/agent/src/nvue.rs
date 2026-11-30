@@ -52,8 +52,10 @@ pub fn template_for(vtype: VpcVirtualizationType) -> eyre::Result<&'static str> 
         // (NICo today doesn't model mixed-mode hosts that have a NIC
         // primary plus secondary DPUs used for VFs; if that ever
         // becomes a target, the dispatch here would need rethinking.)
-        VpcVirtualizationType::Flat => {
-            Err(eyre::eyre!("flat VPC virtualization type not supported",))
+        // Delegated VPCs are realized on the switch fabric by a network
+        // provider, not by a DPU, so the same holds for them.
+        VpcVirtualizationType::Flat | VpcVirtualizationType::Delegated => {
+            Err(eyre::eyre!("{vtype} VPC virtualization type not supported"))
         }
     }
 }

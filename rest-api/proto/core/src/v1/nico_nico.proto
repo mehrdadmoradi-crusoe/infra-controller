@@ -2652,6 +2652,12 @@ enum VpcVirtualizationType {
   // between Flat VPCs and other VPCs is the network operator's
   // responsibility.
   FLAT = 6;
+  // DELEGATED VPCs have the same host-facing layout as FLAT, but NICo drives
+  // their data plane: the VPC's VRF and its hosts' switch ports are realized
+  // on the fabric by an external network provider that NICo keeps in step
+  // with the instance lifecycle. Refused unless the site enables a network
+  // provider.
+  DELEGATED = 7;
 }
 
 message VpcUpdateRequest {

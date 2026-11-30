@@ -386,6 +386,7 @@ pub fn get() -> CarbideConfig {
         },
         dsx_exchange_event_bus: None,
         dpf: crate::cfg::file::DpfConfig::default(),
+        network_provider: crate::cfg::file::NetworkProviderConfig::default(),
         x86_pxe_boot_url_override: None,
         arm_pxe_boot_url_override: None,
         pxe_public_base_url: default_pxe_public_base_url(),

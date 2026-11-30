@@ -60,6 +60,10 @@ The virtualizer to use for this VPC
 >   VPCs with a VNI and NSGs, but NICo doesn't drive their data plane --
 >   routing and ACL enforcement between Flat VPCs and other VPCs is the
 >   network operator's responsibility
+>
+> - delegated: `Delegated` has the same host-facing layout as `Flat`,
+>   but NICo drives the data plane through the site's network provider.
+>   Refused unless `[network_provider] enabled = true`
 
 ## Examples
 

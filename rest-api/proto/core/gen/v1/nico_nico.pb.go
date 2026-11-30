@@ -799,6 +799,12 @@ const (
 	// between Flat VPCs and other VPCs is the network operator's
 	// responsibility.
 	VpcVirtualizationType_FLAT VpcVirtualizationType = 6
+	// DELEGATED VPCs have the same host-facing layout as FLAT, but NICo drives
+	// their data plane: the VPC's VRF and its hosts' switch ports are realized
+	// on the fabric by an external network provider that NICo keeps in step
+	// with the instance lifecycle. Refused unless the site enables a network
+	// provider.
+	VpcVirtualizationType_DELEGATED VpcVirtualizationType = 7
 )
 
 // Enum value maps for VpcVirtualizationType.
@@ -810,6 +816,7 @@ var (
 		4: "FNN_L3",
 		5: "FNN",
 		6: "FLAT",
+		7: "DELEGATED",
 	}
 	VpcVirtualizationType_value = map[string]int32{
 		"ETHERNET_VIRTUALIZER":           0,
@@ -818,6 +825,7 @@ var (
 		"FNN_L3":                         4,
 		"FNN":                            5,
 		"FLAT":                           6,
+		"DELEGATED":                      7,
 	}
 )
 
@@ -90541,7 +90549,7 @@ const file_nico_nico_proto_rawDesc = "" +
 	"\x15ExportPrefixMatchType\x12\x1f\n" +
 	"\x1bEXPORT_PREFIX_MATCH_TYPE_GE\x10\x00\x12\x1f\n" +
 	"\x1bEXPORT_PREFIX_MATCH_TYPE_LE\x10\x01\x12\"\n" +
-	"\x1eEXPORT_PREFIX_MATCH_TYPE_EXACT\x10\x02*\x89\x01\n" +
+	"\x1eEXPORT_PREFIX_MATCH_TYPE_EXACT\x10\x02*\x98\x01\n" +
 	"\x15VpcVirtualizationType\x12\x18\n" +
 	"\x14ETHERNET_VIRTUALIZER\x10\x00\x12&\n" +
 	"\x1eETHERNET_VIRTUALIZER_WITH_NVUE\x10\x02\x1a\x02\b\x01\x12\x0f\n" +
@@ -90549,7 +90557,8 @@ const file_nico_nico_proto_rawDesc = "" +
 	"\n" +
 	"\x06FNN_L3\x10\x04\x12\a\n" +
 	"\x03FNN\x10\x05\x12\b\n" +
-	"\x04FLAT\x10\x06*Q\n" +
+	"\x04FLAT\x10\x06\x12\r\n" +
+	"\tDELEGATED\x10\a*Q\n" +
 	"\x0fPrefixMatchType\x12\x10\n" +
 	"\fPREFIX_EXACT\x10\x00\x12\x13\n" +
 	"\x0fPREFIX_CONTAINS\x10\x01\x12\x17\n" +

@@ -34,6 +34,11 @@ pub(super) enum VpcVirtualizationTypeArg {
     /// VPCs is the network operator's responsibility.
     #[clap(name = "flat")]
     Flat,
+    /// `Delegated` has the same host-facing layout as `Flat`, but NICo
+    /// drives the data plane through the site's network provider. Refused
+    /// unless `[network_provider] enabled = true`.
+    #[clap(name = "delegated")]
+    Delegated,
 }
 
 impl From<VpcVirtualizationTypeArg> for ::rpc::forge::VpcVirtualizationType {
@@ -45,6 +50,7 @@ impl From<VpcVirtualizationTypeArg> for ::rpc::forge::VpcVirtualizationType {
             }
             VpcVirtualizationTypeArg::Fnn => ::rpc::forge::VpcVirtualizationType::Fnn,
             VpcVirtualizationTypeArg::Flat => ::rpc::forge::VpcVirtualizationType::Flat,
+            VpcVirtualizationTypeArg::Delegated => ::rpc::forge::VpcVirtualizationType::Delegated,
         }
     }
 }

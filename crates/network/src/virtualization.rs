@@ -61,6 +61,10 @@ pub enum VpcVirtualizationType {
     /// plane -- routing and ACL enforcement between Flat VPCs and other
     /// VPCs is the network operator's responsibility.
     Flat,
+    /// Laid out like `Flat` on the host, but an external network provider
+    /// realizes the VRF and the hosts' switch ports for NICo. See
+    /// `designs/networking/delegated-network-provider.md`.
+    Delegated,
 }
 
 impl VpcVirtualizationType {
@@ -69,6 +73,7 @@ impl VpcVirtualizationType {
             Self::EthernetVirtualizer | Self::EthernetVirtualizerWithNvue => "etv",
             Self::Fnn => "fnn",
             Self::Flat => "flat",
+            Self::Delegated => "delegated",
         }
     }
 }
@@ -171,6 +176,10 @@ mod sqlx_tests {
             "Flat encodes as flat" {
                 VpcVirtualizationType::Flat => "flat".to_string(),
             }
+
+            "Delegated encodes as delegated" {
+                VpcVirtualizationType::Delegated => "delegated".to_string(),
+            }
         );
     }
 }
@@ -217,6 +226,11 @@ mod sqlx_db_tests {
                     input: VpcVirtualizationType::Flat,
                     expect: Yields(VpcVirtualizationType::Flat),
                 },
+                Case {
+                    scenario: "delegated round-trips",
+                    input: VpcVirtualizationType::Delegated,
+                    expect: Yields(VpcVirtualizationType::Delegated),
+                },
             ],
             |v: VpcVirtualizationType| {
                 let pool = pool.clone();
@@ -259,6 +273,7 @@ impl FromStr for VpcVirtualizationType {
             "etv" | "etv_nvue" => Ok(Self::EthernetVirtualizer),
             "fnn" => Ok(Self::Fnn),
             "flat" => Ok(Self::Flat),
+            "delegated" => Ok(Self::Delegated),
             x => Err(eyre::eyre!(format!("unknown virt type {}", x))),
         }
     }
@@ -345,6 +360,10 @@ mod tests {
                 "flat" => Yields(VpcVirtualizationType::Flat),
             }
 
+            "delegated -> Delegated" {
+                "delegated" => Yields(VpcVirtualizationType::Delegated),
+            }
+
             "unknown token is rejected" {
                 "bogus" => Fails,
             }
@@ -410,6 +429,10 @@ mod tests {
             "Flat -> flat" {
                 VpcVirtualizationType::Flat => "flat",
             }
+
+            "Delegated -> delegated" {
+                VpcVirtualizationType::Delegated => "delegated",
+            }
         );
     }
 
@@ -432,6 +455,10 @@ mod tests {
             "Flat displays flat" {
                 VpcVirtualizationType::Flat => "flat".to_string(),
             }
+
+            "Delegated displays delegated" {
+                VpcVirtualizationType::Delegated => "delegated".to_string(),
+            }
         );
     }
 
@@ -453,6 +480,10 @@ mod tests {
 
             "Flat" {
                 VpcVirtualizationType::Flat => true,
+            }
+
+            "Delegated" {
+                VpcVirtualizationType::Delegated => true,
             }
         );
     }
@@ -486,6 +517,10 @@ mod tests {
             "Flat" {
                 VpcVirtualizationType::Flat => Yields(VpcVirtualizationType::Flat),
             }
+
+            "Delegated" {
+                VpcVirtualizationType::Delegated => Yields(VpcVirtualizationType::Delegated),
+            }
         );
     }
 
@@ -508,6 +543,10 @@ mod tests {
             "Flat serializes to \"flat\"" {
                 VpcVirtualizationType::Flat => Yields("\"flat\"".to_string()),
             }
+
+            "Delegated serializes to \"delegated\"" {
+                VpcVirtualizationType::Delegated => Yields("\"delegated\"".to_string()),
+            }
         );
     }
 
@@ -529,6 +568,10 @@ mod tests {
 
             "\"flat\" -> Flat" {
                 "\"flat\"" => Yields(VpcVirtualizationType::Flat),
+            }
+
+            "\"delegated\" -> Delegated" {
+                "\"delegated\"" => Yields(VpcVirtualizationType::Delegated),
             }
 
             "unknown string is rejected" {
@@ -675,6 +718,10 @@ mod tests {
 
                 "flat l2 segment yields none" {
                     (svi, VpcVirtualizationType::Flat, true, 24u8) => Yields(None),
+                }
+
+                "delegated l2 segment yields none" {
+                    (svi, VpcVirtualizationType::Delegated, true, 24u8) => Yields(None),
                 }
 
                 "neither fnn nor l2 yields none" {
