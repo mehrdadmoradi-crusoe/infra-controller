@@ -1,0 +1,279 @@
+//
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+//
+
+syntax = "proto3";
+
+package network_provider.v1;
+
+// `NetworkProvider` is served by a provider agent that realizes NICo's tenant
+// networks on the switching fabric through its own controller. NICo owns the
+// intent: VPCs, segments and which host is in which VPC. The provider owns how
+// that intent is rendered onto switches.
+//
+// Every provider guarantees these invariants:
+//   1. Every managed port is in exactly one VRF, a tenant VRF or the quarantine
+//      VRF. Ports of hosts that are expected but not discovered yet are in
+//      quarantine.
+//   2. Every mutating call can be repeated with the same result, and a call
+//      that finds the fabric converged makes no downstream writes.
+//   3. The provider owns the objects it creates and nothing else. Apart from
+//      those, it changes only the membership and contract of managed ports.
+//   4. A move into a tenant VRF succeeds only when the declared witnesses match
+//      what the switch observes. A move into quarantine needs no witnesses.
+//   5. A membership change is never partially applied. Changes to a port, and
+//      EnsureVrf and DeleteVrf calls for a VRF, are applied in the order they
+//      are received. A newer request for a port or VRF supersedes an older one
+//      that has not finished, which then never takes effect.
+//   6. ListPortMemberships reports where ports are realized on the switches,
+//      and only enforcement the switch applies. A move that was recorded but
+//      failed to deploy is reported as not done.
+//   7. Every downstream change is tagged with the NICo request id that caused
+//      it.
+//
+// Errors: UNIMPLEMENTED when a call needs a capability the provider does not
+// declare, FAILED_PRECONDITION when witnesses refuse a SetPortMembership,
+// INVALID_ARGUMENT for malformed intent, PERMISSION_DENIED when the client
+// identity is not allowed, and UNAVAILABLE for a controller or agent failure or
+// a downstream job that has not finished. NICo retries UNAVAILABLE later.
+service NetworkProvider {
+  // Returns the contract version, the adapter identity and the capabilities.
+  rpc GetCapabilities(GetCapabilitiesRequest) returns (Capabilities);
+  // Creates the VRF and what it needs, or converges an existing one to the
+  // spec, including its peers.
+  rpc EnsureVrf(EnsureVrfRequest) returns (EnsureVrfResponse);
+  // Moves the VRF's ports to quarantine, then removes everything the provider
+  // created for it. Deleting a VRF that does not exist succeeds.
+  rpc DeleteVrf(DeleteVrfRequest) returns (DeleteVrfResponse);
+  // Lists the VRFs the provider owns, with their NICo VPC ids.
+  rpc ListVrfs(ListVrfsRequest) returns (ListVrfsResponse);
+  // Moves a port into a tenant VRF or into quarantine and applies its
+  // contract.
+  rpc SetPortMembership(SetPortMembershipRequest) returns (SetPortMembershipResponse);
+  // Lists managed ports with the VRF each is realized in and the enforcement
+  // the switch applies to it.
+  rpc ListPortMemberships(ListPortMembershipsRequest) returns (ListPortMembershipsResponse);
+  // Returns the realized state of one VRF.
+  rpc GetVrfStatus(GetVrfStatusRequest) returns (VrfStatus);
+  // Streams changes to provider-owned objects and managed ports. Needs
+  // `events`.
+  rpc WatchEvents(WatchEventsRequest) returns (stream Event);
+}
+
+message GetCapabilitiesRequest {
+}
+
+// What the provider can do. NICo relies only on what is declared.
+message Capabilities {
+  // Semantic version of this contract the provider implements, for example
+  // "1.0.0". The major version matches the package name.
+  string contract_version = 1;
+  // Adapter identity, for status pages and logs.
+  string adapter = 2;
+  // Exchanges routes between a VRF and the VRFs in its `peers`.
+  bool peering = 3;
+  // Runs a distributed gateway on every leaf that carries the VRF.
+  bool anycast_gateway = 4;
+  // Renders `VrfSpec.leaf_subnets`.
+  bool leaf_subnets = 5;
+  // Chooses the VLAN itself; NICo supplies only the VNI.
+  bool vlan_translation = 6;
+  // Enforces `PortContract.allowed_macs`.
+  bool mac_limit = 7;
+  // Enforces `PortContract.allowed_ips`.
+  bool ip_source_guard = 8;
+  // Enforces `PortContract.dhcp_snooping`.
+  bool dhcp_snooping = 9;
+  // Enforces `PortContract.storm_control`.
+  bool storm_control = 10;
+  // Enforces `PortContract.isolated_port`.
+  bool isolated_ports = 11;
+  // Evaluates `Witnesses.expected_lldp`.
+  bool lldp_witness = 12;
+  // Evaluates `Witnesses.expected_macs`.
+  bool mac_witness = 13;
+  // WatchEvents produces events.
+  bool events = 14;
+}
+
+// A tenant VRF as NICo intends it. Every field comes from state NICo owns.
+message VrfSpec {
+  // Provider-facing VRF name, unique per site.
+  string name = 1;
+  // The NICo VPC this VRF realizes.
+  string nico_vpc_id = 2;
+  // VRF-wide subnet in CIDR notation.
+  string subnet = 3;
+  // Gateway address inside `subnet`, without a prefix length.
+  string gateway = 4;
+  // The VPC's VNI.
+  uint32 vni = 5;
+  // VLAN for the host-facing segment. 0 lets the provider pick a leaf-local
+  // VLAN. Ignored when the provider declares `vlan_translation`.
+  uint32 vlan = 6;
+  // Per-leaf subnets keyed by leaf name. A listed leaf renders its own subnet
+  // and gateway, every other leaf renders `subnet` and `gateway`. Must be
+  // empty unless the provider declares `leaf_subnets`.
+  map<string, LeafSubnet> leaf_subnets = 7;
+  // Names of the VRFs this VRF exchanges routes with. EnsureVrf converges
+  // route exchange to exactly this set, so a peer left out is withdrawn. Must
+  // be empty unless the provider declares `peering`.
+  repeated string peers = 8;
+}
+
+// One leaf's subnet in a VRF with per-leaf subnets.
+message LeafSubnet {
+  // Subnet in CIDR notation.
+  string subnet = 1;
+  // Gateway address inside `subnet`, without a prefix length.
+  string gateway = 2;
+}
+
+message EnsureVrfRequest {
+  VrfSpec vrf = 1;
+  // NICo request id, recorded on every downstream change the call makes.
+  string request_id = 2;
+}
+
+message EnsureVrfResponse {
+}
+
+message DeleteVrfRequest {
+  string name = 1;
+  // NICo request id, recorded on every downstream change the call makes.
+  string request_id = 2;
+}
+
+message DeleteVrfResponse {
+}
+
+message ListVrfsRequest {
+}
+
+// A VRF the provider owns.
+message VrfRef {
+  string name = 1;
+  string nico_vpc_id = 2;
+}
+
+message ListVrfsResponse {
+  repeated VrfRef vrfs = 1;
+}
+
+// Evidence that a port is cabled to the expected host. A move into a tenant
+// VRF is refused when a declared witness disagrees with the switch, or when the
+// switch has learned nothing on the port.
+message Witnesses {
+  // MAC addresses of the host's NICs. The switch must have learned one of them
+  // on the port.
+  repeated string expected_macs = 1;
+  // The LLDP neighbor the host reported for its NIC on this port. Unset when
+  // NICo declares no LLDP witness.
+  LldpNeighbor expected_lldp = 2;
+}
+
+// An LLDP neighbor as a host reports it: the switch and port it is cabled to.
+message LldpNeighbor {
+  string chassis_id = 1;
+  string port_id = 2;
+}
+
+// Per-port constraints NICo declares. The provider applies those its
+// capabilities cover and reports them in Enforcement.
+message PortContract {
+  // MAC addresses allowed on the port. Empty allows any.
+  repeated string allowed_macs = 1;
+  // IP addresses allowed on the port. Empty allows any.
+  repeated string allowed_ips = 2;
+  // Applies DHCP snooping.
+  bool dhcp_snooping = 3;
+  // Applies storm control.
+  bool storm_control = 4;
+  // Applies port isolation.
+  bool isolated_port = 5;
+}
+
+// The constraints the switch enforces on a port.
+message Enforcement {
+  // `PortContract.allowed_macs` is enforced.
+  bool mac_limit = 1;
+  // `PortContract.allowed_ips` is enforced.
+  bool ip_source_guard = 2;
+  bool dhcp_snooping = 3;
+  bool storm_control = 4;
+  bool isolated_port = 5;
+}
+
+message SetPortMembershipRequest {
+  // The provider's name for the port, for example "leaf1:Ethernet3".
+  string port = 1;
+  // Target VRF name. Empty moves the port to quarantine, which is never
+  // refused.
+  string vrf = 2;
+  // The VRF the port is leaving, when NICo knows it.
+  string previous_vrf = 3;
+  // Checked before a move into a tenant VRF.
+  Witnesses witnesses = 4;
+  // Applied with the move. Sending the port's current VRF with a changed
+  // contract re-applies the contract.
+  PortContract contract = 5;
+  // NICo request id, recorded on every downstream change the call makes.
+  string request_id = 6;
+}
+
+message SetPortMembershipResponse {
+  // What the switch enforces on the port after the move.
+  Enforcement enforced = 1;
+}
+
+message ListPortMembershipsRequest {
+  // Lists only the ports realized in this VRF. Empty lists every managed port.
+  string vrf = 1;
+}
+
+// Where a port is realized on the switches.
+message PortMembership {
+  string port = 1;
+  // Empty means quarantine.
+  string vrf = 2;
+  Enforcement enforced = 3;
+}
+
+message ListPortMembershipsResponse {
+  repeated PortMembership memberships = 1;
+}
+
+message GetVrfStatusRequest {
+  string name = 1;
+}
+
+// The realized state of a VRF.
+message VrfStatus {
+  // The provider has this VRF.
+  bool present = 1;
+  // The VRF is deployed to the switches.
+  bool programmed = 2;
+  // Switches that carry the VRF.
+  repeated string nodes = 3;
+  // The provider's operational state, for operators.
+  string operational_state = 4;
+  // Provider-specific detail. NICo stores it without interpreting it.
+  string detail = 5;
+}
+
+message WatchEventsRequest {
+}
+
+// A change to a provider-owned object or a managed port.
+message Event {
+  oneof object {
+    // A VRF the provider owns.
+    string vrf = 1;
+    // A managed port.
+    string port = 2;
+  }
+  // The NICo request id that caused the change. Empty for a change NICo did
+  // not request.
+  string request_id = 3;
+}
