@@ -10,6 +10,7 @@ use std::{fmt, mem};
 use async_trait::async_trait;
 use carbide_network_provider_api::CONTRACT_VERSION;
 use ipnetwork::{IpNetwork, Ipv4Network, Ipv6Network};
+use serde::Serialize;
 use tokio::time::Instant;
 
 use crate::{
@@ -83,8 +84,21 @@ pub struct CabledInterface {
     pub interface: String,
 }
 
+/// What an [`InMemoryNetworkProvider`] holds, for test scripts and assertions.
+#[derive(Debug, Clone, Serialize)]
+pub struct Snapshot {
+    /// The VPCs, as ListVpcs reports them.
+    pub vpcs: Vec<Vpc>,
+    /// The segments, as ListSegments reports them.
+    pub segments: Vec<Segment>,
+    /// The endpoints, as ListEndpoints reports them.
+    pub endpoints: Vec<Endpoint>,
+    /// Every change made to the fabric, oldest first.
+    pub changes: Vec<Change>,
+}
+
 /// A change to the in-memory fabric, which a real provider makes with a downstream write.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Change {
     /// The NICo request id that caused it.
     pub request_id: String,
@@ -93,7 +107,7 @@ pub struct Change {
 }
 
 /// What a [`Change`] did.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum Action {
     /// Created or reconfigured the VPC with this NICo id.
     ApplyVpc(String),
@@ -132,6 +146,9 @@ struct ProviderState {
     endpoints: BTreeMap<String, EndpointRecord>,
     changes: Vec<Change>,
     handles: Handles,
+    fail: usize,
+    lose: usize,
+    paused: bool,
 }
 
 // An object's intent and how much of it the fabric has.
@@ -217,16 +234,45 @@ impl InMemoryNetworkProvider {
                 endpoints: BTreeMap::new(),
                 changes: Vec::new(),
                 handles: Handles::default(),
+                fail: 0,
+                lose: 0,
+                paused: false,
             }),
         }
     }
 
-    /// Every change made to the fabric so far, oldest first. A real provider's downstream writes
-    /// are not visible through the contract, so tests read them here.
-    pub fn changes(&self) -> Vec<Change> {
+    /// Fails the next `count` calls with `UNAVAILABLE` before they take effect.
+    pub fn fail_next(&self, count: usize) {
+        self.state().fail = count;
+    }
+
+    /// Lets the next `count` calls take effect, then fails them with `UNAVAILABLE`, as if their
+    /// responses were lost.
+    pub fn lose_next(&self, count: usize) {
+        self.state().lose = count;
+    }
+
+    /// Stops realization. Changes stay pending until [`resume`](Self::resume).
+    pub fn pause(&self) {
+        self.state().paused = true;
+    }
+
+    /// Resumes realization. Changes whose delay has passed are realized on the next call.
+    pub fn resume(&self) {
+        self.state().paused = false;
+    }
+
+    /// What the provider holds now. A real provider's downstream writes are not visible through
+    /// the contract, so tests read them here. Injected failures do not apply.
+    pub fn snapshot(&self) -> Snapshot {
         let mut state = self.state();
         state.realize();
-        state.changes.clone()
+        Snapshot {
+            vpcs: state.vpcs(),
+            segments: state.segments(None),
+            endpoints: state.endpoints(None),
+            changes: state.changes.clone(),
+        }
     }
 
     fn state(&self) -> MutexGuard<'_, ProviderState> {
@@ -235,15 +281,27 @@ impl InMemoryNetworkProvider {
             .expect("in-memory provider state poisoned; a panic left it inconsistent")
     }
 
-    // Every call goes through here, so each one sees the changes whose delay has passed.
+    // Every call goes through here, so realization and injected failures apply to all alike.
     fn call<T>(
         &self,
         apply: impl FnOnce(&mut ProviderState) -> Result<T, NetworkProviderError>,
     ) -> Result<T, NetworkProviderError> {
         let mut state = self.state();
         state.realize();
+        if state.fail > 0 {
+            state.fail -= 1;
+            return Err(NetworkProviderError::Unavailable(
+                "injected failure".to_owned(),
+            ));
+        }
         let result = apply(&mut state)?;
         state.forget_removed();
+        if state.lose > 0 {
+            state.lose -= 1;
+            return Err(NetworkProviderError::Unavailable(
+                "injected failure after the call took effect".to_owned(),
+            ));
+        }
         Ok(result)
     }
 }
@@ -251,6 +309,9 @@ impl InMemoryNetworkProvider {
 impl ProviderState {
     // Brings the fabric to the recorded intent, for changes whose delay has passed.
     fn realize(&mut self) {
+        if self.paused {
+            return;
+        }
         let now = Instant::now();
         let delay = self.realize_delay;
         let due = |changed: Instant| changed + delay <= now;
@@ -1170,16 +1231,11 @@ impl NetworkProvider for InMemoryNetworkProvider {
 }
 
 #[cfg(test)]
-mod tests {
-    use mac_address::MacAddress;
-
-    use super::*;
-    use crate::conformance::{Fixture, verify_provider};
-
+impl InMemoryConfig {
     // Pools with room for the conformance suite's two /28 segments and two /28s to delegate, so
     // an attachment that is never released runs out. Only the fixture's interfaces are cabled.
-    fn conformance_config(fixture: &Fixture) -> InMemoryConfig {
-        InMemoryConfig {
+    pub(crate) fn for_conformance(fixture: &crate::conformance::Fixture) -> Self {
+        Self {
             cabling: Some(
                 fixture
                     .interfaces
@@ -1190,12 +1246,20 @@ mod tests {
                     })
                     .collect(),
             ),
-            ..InMemoryConfig::new(
+            ..Self::new(
                 "192.0.2.0/26".parse().expect("valid pool"),
                 Some("2001:db8::/48".parse().expect("valid pool")),
             )
         }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use mac_address::MacAddress;
+
+    use super::*;
+    use crate::conformance::{Fixture, verify_provider};
 
     fn provider(realize_delay: Duration) -> InMemoryNetworkProvider {
         InMemoryNetworkProvider::new(InMemoryConfig {
@@ -1269,7 +1333,7 @@ mod tests {
         let fixture = Fixture::default();
         let provider = InMemoryNetworkProvider::new(InMemoryConfig {
             realize_delay: Duration::from_secs(5),
-            ..conformance_config(&fixture)
+            ..InMemoryConfig::for_conformance(&fixture)
         });
         verify_provider(&provider, &fixture).await;
     }
@@ -1285,7 +1349,7 @@ mod tests {
                 bridged_segments: true,
                 ..Capabilities::default()
             },
-            ..conformance_config(&fixture)
+            ..InMemoryConfig::for_conformance(&fixture)
         });
         verify_provider(&provider, &fixture).await;
     }
@@ -1304,7 +1368,7 @@ mod tests {
             .ensure_endpoint(&endpoint(&["s1"]), "attach")
             .await
             .unwrap();
-        let changes = provider.changes();
+        let changes = provider.snapshot().changes;
         assert_eq!(
             changes,
             [
@@ -1323,7 +1387,7 @@ mod tests {
             .ensure_endpoint(&endpoint(&["s1"]), "repeat-attach")
             .await
             .unwrap();
-        assert_eq!(provider.changes(), changes);
+        assert_eq!(provider.snapshot().changes, changes);
     }
 
     // Invariant 6.
@@ -1342,7 +1406,7 @@ mod tests {
             .ensure_endpoint(&endpoint(&["s2"]), "move")
             .await
             .unwrap();
-        let changes = provider.changes();
+        let changes = provider.snapshot().changes;
         let detach = Action::Detach {
             endpoint: "endpoint".to_owned(),
             segment: "s1".to_owned(),
@@ -1374,7 +1438,7 @@ mod tests {
             .unwrap();
         tokio::time::advance(delay).await;
 
-        let changes = provider.changes();
+        let changes = provider.snapshot().changes;
         assert!(
             !changes.iter().any(|change| change.request_id == "attach"),
             "{changes:?}"

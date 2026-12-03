@@ -3,11 +3,12 @@
 
 //! Checks a [`NetworkProvider`] against the contract.
 //!
-//! [`verify_provider`] uses only the trait, so it runs against any implementation. A failed check
-//! panics and names the invariant or status code it violates. For a capability the provider does
-//! not declare, the suite checks that calls needing it are refused. Downstream writes and the
-//! request ids on them (invariants 1, 2 and 7) are not visible through the contract, so they are
-//! left to each provider's own tests.
+//! [`verify_provider`] uses only the trait, so it runs against the in-memory provider and, through
+//! [`GrpcNetworkProvider`](crate::GrpcNetworkProvider), against a live agent. A failed check panics
+//! and names the invariant or status code it violates. For a capability the provider does not
+//! declare, the suite checks that calls needing it are refused. Downstream writes and the request
+//! ids on them (invariants 1, 2 and 7) are not visible through the contract, so they are left to
+//! each provider's own tests.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;

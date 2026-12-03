@@ -7,7 +7,8 @@
 //! segments and the endpoints attached to them, and decides their lifecycle. The provider realizes
 //! them on its fabric, maps each endpoint to a switch port and allocates the addresses. NICo calls
 //! a provider through [`NetworkProvider`], whose methods map one to one to the RPCs of the
-//! contract.
+//! contract. [`GrpcNetworkProvider`] calls a provider agent over mTLS, and
+//! [`NetworkProviderService`] serves any implementation over gRPC.
 //!
 //! [`InMemoryNetworkProvider`] implements the contract without a fabric, for tests. With the
 //! `test-support` feature, `conformance` checks any implementation against the contract.
@@ -18,13 +19,20 @@ use std::net::IpAddr;
 use async_trait::async_trait;
 use ipnetwork::IpNetwork;
 use mac_address::MacAddress;
+use serde::Serialize;
 use tonic::Status;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod conformance;
+mod grpc;
 mod in_memory;
 
-pub use in_memory::{Action, CabledInterface, Change, InMemoryConfig, InMemoryNetworkProvider};
+pub use grpc::{
+    GrpcConfig, GrpcConfigError, GrpcNetworkProvider, MalformedMessage, NetworkProviderService,
+};
+pub use in_memory::{
+    Action, CabledInterface, Change, InMemoryConfig, InMemoryNetworkProvider, Snapshot,
+};
 
 /// The calls NICo makes on a network provider, one per RPC of `network_provider.v1alpha1`, whose
 /// protobuf documents the invariants every implementation keeps.
@@ -138,7 +146,8 @@ pub enum NetworkProviderError {
     /// Retryable.
     #[error("provider exhausted: {0}")]
     Exhausted(String),
-    /// The controller or agent failed (`UNAVAILABLE`). Retryable.
+    /// The controller or agent failed (`UNAVAILABLE`, and any status the contract does not
+    /// define). Retryable.
     #[error("provider unavailable: {0}")]
     Unavailable(String),
 }
@@ -195,7 +204,7 @@ pub struct ObjectRef {
 }
 
 /// How far an object is realized on the fabric.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum State {
     /// Recorded, not realized yet.
     Pending,
@@ -206,7 +215,7 @@ pub enum State {
 }
 
 /// The realized state of an object.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ObjectStatus {
     /// How far the object is realized.
     pub state: State,
@@ -229,7 +238,7 @@ pub struct VpcSpec {
 }
 
 /// A VPC as the provider reports it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Vpc {
     /// NICo's id of the VPC.
     pub nico_vpc_id: String,
@@ -273,7 +282,7 @@ pub struct SegmentSpec {
 }
 
 /// A prefix the provider assigned to a segment.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SegmentPrefix {
     /// The prefix.
     pub prefix: IpNetwork,
@@ -282,7 +291,7 @@ pub struct SegmentPrefix {
 }
 
 /// A segment as the provider reports it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Segment {
     /// NICo's id of the segment.
     pub nico_segment_id: String,
@@ -344,7 +353,7 @@ pub struct EndpointSpec {
 }
 
 /// An address the provider allocated to an attachment.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Allocation {
     /// The address.
     pub address: IpAddr,
@@ -357,7 +366,7 @@ pub struct Allocation {
 }
 
 /// An attachment as the provider reports it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Attachment {
     /// NICo's id of the segment.
     pub nico_segment_id: String,
@@ -372,7 +381,7 @@ pub struct Attachment {
 }
 
 /// An endpoint as the provider reports it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Endpoint {
     /// NICo's id of the endpoint.
     pub nico_endpoint_id: String,

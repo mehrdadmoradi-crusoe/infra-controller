@@ -4,7 +4,7 @@
 #
 [package]
 name = "carbide-network-provider"
-description = "Network provider trait, in-memory provider and conformance suite"
+description = "Network provider trait, gRPC client and server, in-memory provider and conformance suite"
 version = "0.0.0"
 edition.workspace = true
 license.workspace = true
@@ -18,16 +18,21 @@ test-support = ["dep:semver"]
 [dependencies]
 async-trait = { workspace = true }
 carbide-network-provider-api = { path = "../network-provider-api" }
-ipnetwork = { workspace = true }
+ipnetwork = { workspace = true, features = ["serde"] }
 mac_address = { workspace = true }
 semver = { workspace = true, optional = true }
+serde = { workspace = true, features = ["derive"] }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 tonic = { workspace = true }
 
 [dev-dependencies]
+rcgen = { workspace = true }
+rustls = { workspace = true, features = ["ring"] }
 semver = { workspace = true }
+tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
+tokio-stream = { workspace = true }
 
 [lints]
 workspace = true

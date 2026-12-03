@@ -3080,9 +3080,14 @@ dependencies = [
  "carbide-network-provider-api",
  "ipnetwork",
  "mac_address",
+ "rcgen",
+ "rustls",
  "semver 1.0.28",
+ "serde",
+ "tempfile",
  "thiserror 2.0.18",
  "tokio",
+ "tokio-stream",
  "tonic",
 ]
 
@@ -3094,6 +3099,26 @@ dependencies = [
  "tonic",
  "tonic-prost",
  "tonic-prost-build",
+]
+
+[[package]]
+name = "carbide-network-provider-sim"
+version = "0.0.0"
+dependencies = [
+ "axum",
+ "carbide-network-provider",
+ "carbide-network-provider-api",
+ "clap",
+ "eyre",
+ "humantime",
+ "ipnetwork",
+ "rustls",
+ "serde_json",
+ "tokio",
+ "tonic",
+ "tower",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

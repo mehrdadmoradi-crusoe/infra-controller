@@ -1,0 +1,37 @@
+#
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+[package]
+name = "carbide-network-provider-sim"
+description = "Serves the in-memory network provider over mTLS, with fault injection, for running NICo against an External VPC provider"
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "network-provider-sim"
+path = "src/main.rs"
+
+[dependencies]
+axum = { workspace = true }
+carbide-network-provider = { path = "../network-provider" }
+carbide-network-provider-api = { path = "../network-provider-api" }
+clap = { workspace = true }
+eyre = { workspace = true }
+humantime = { workspace = true }
+ipnetwork = { workspace = true }
+rustls = { workspace = true }
+tokio = { workspace = true }
+tonic = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+tower = { workspace = true, features = ["util"] }
+
+[lints]
+workspace = true
