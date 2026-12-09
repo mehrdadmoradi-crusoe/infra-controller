@@ -97,6 +97,7 @@ mod nvlink_domain;
 mod preingestion_bfb_identity;
 mod preingestion_dpu_nic_mode;
 mod primary_interface;
+mod public_ip;
 mod rack_health;
 mod redfish_actions;
 mod resource_pool;
